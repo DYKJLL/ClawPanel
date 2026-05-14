@@ -5,6 +5,7 @@ import { api } from '../lib/api';
 import { Radio, Wifi, WifiOff, QrCode, Key, Zap, UserCheck, Check, X, Power, Loader2, RefreshCw, LogOut, Sparkles, Download, Package, Wrench, Search, Copy, CheckCircle, AlertTriangle, AlertCircle, Trash2, ChevronDown } from 'lucide-react';
 import InfoTooltip from '../components/InfoTooltip';
 import ConfigFieldRenderer from '../components/ConfigFieldRenderer';
+import FeishuQRModal from '../components/FeishuQRModal';
 import { useI18n } from '../i18n';
 
 type ChannelFieldSection = 'default' | 'access' | 'conversation' | 'advanced';
@@ -640,6 +641,16 @@ const DEFAULT_CHANNEL_DEFS: ChannelDef[] = [
       { key: 'cdnBaseUrl', label: 'CDN Base URL', type: 'text', placeholder: 'https://novac2c.cdn.weixin.qq.com/c2c', help: '媒体上传/下载 CDN 地址；通常保持默认即可。' },
       { key: 'routeTag', label: 'Route Tag', type: 'number', help: '可选。多入口或灰度路由场景下才需要。' },
     ] },
+  { id: 'fs', label: 'FS（飞书）', description: '飞书 FS 通道插件 — 支持流式卡片、群聊模式、中断快路径', type: 'plugin',
+    configFields: [
+      { key: 'appId', label: 'App ID', type: 'text', help: '飞书应用的 App ID' },
+      { key: 'appSecret', label: 'App Secret', type: 'password', help: '飞书应用的 App Secret' },
+      { key: 'streamingEnabled', label: '启用流式卡片', type: 'toggle', defaultValue: true, help: '发送 💭 思考中... 流式卡片并实时 PATCH 更新' },
+      { key: 'groupStreaming', label: '群聊启用流式', type: 'toggle', defaultValue: false, help: '群聊中是否启用流式卡片' },
+      { key: 'streamingThrottleMs', label: '流式节流 (ms)', type: 'number', defaultValue: 800, help: '流式卡片 PATCH 更新间隔（毫秒），越小越实时但越耗 API' },
+      { key: 'groupResponseMode', label: '群聊响应模式', type: 'select', options: ['mention_only', 'always', 'smart'], defaultValue: 'mention_only', help: 'mention_only=仅 @ 机器人时响应；always=所有消息；smart=智能判断' },
+      { key: 'abortKeywords', label: '中断关键词', type: 'textarea', help: '触发中断的关键词，换行或逗号分隔。包含关键词的消息会停止当前生成' },
+    ] },
 ];
 
 const CHANNEL_REQUIRED_FIELDS: Record<string, string[]> = {
@@ -838,6 +849,7 @@ export default function Channels() {
   const [requests, setRequests] = useState<any[]>([]);
   // QQ Login state
   const [loginModal, setLoginModal] = useState<'qrcode' | 'quick' | 'password' | null>(null);
+  const [showFsQRModal, setShowFsQRModal] = useState(false);
   const [loginChannelId, setLoginChannelId] = useState<string>('');
   const [qrImg, setQrImg] = useState('');
   const [qrRenderImg, setQrRenderImg] = useState('');
@@ -3435,7 +3447,31 @@ export default function Channels() {
                         )}
                       </div>
                     )
-                  : currentDef.configFields.map(field => renderConfigField(currentDef.id, field))}
+                  : (
+                      <div className="space-y-4">
+                        {currentDef.id === 'fs' && (
+                          <div className="rounded-xl border border-sky-100 dark:border-sky-900/40 bg-sky-50/70 dark:bg-sky-950/20 p-4">
+                            <div className="flex items-start justify-between gap-4">
+                              <div>
+                                <h4 className="text-sm font-semibold text-gray-900 dark:text-white">创建飞书机器人</h4>
+                                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400 leading-relaxed">
+                                  没有飞书 App？点击扫码自动创建并获取 App ID / App Secret（1分钟完成）。
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setShowFsQRModal(true)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-600 text-white text-xs font-medium transition shrink-0"
+                              >
+                                <QrCode size={14} />
+                                扫码创建
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                        {currentDef.configFields.map(field => renderConfigField(currentDef.id, field))}
+                      </div>
+                    )}
                </form>
 
               {currentDef.configFields.length === 0 && (
@@ -3584,6 +3620,32 @@ export default function Channels() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* FS 飞书扫码创建机器人弹窗 */}
+      {showFsQRModal && (
+        <FeishuQRModal
+          onClose={() => setShowFsQRModal(false)}
+          onSuccess={(result) => {
+            setShowFsQRModal(false);
+            // 凭证已由后端自动保存到 openclaw.json，这里仅更新表单显示
+            setChannelDrafts(drafts => {
+              const fsConf = drafts['fs'] || {};
+              setNestedValue(fsConf, 'appId', result.appId);
+              setNestedValue(fsConf, 'appSecret', result.appSecret);
+              return { ...drafts, fs: fsConf };
+            });
+            // 自动重启 Gateway 使配置生效
+            setMsg('✅ 配置已自动保存，正在重启 Gateway...');
+            api.restartGateway().then(() => {
+              setTimeout(() => setMsg('✅ 飞书机器人创建成功！Gateway 已重启，机器人已上线。'), 3000);
+              setTimeout(() => setMsg(''), 8000);
+            }).catch(() => {
+              setMsg('✅ 配置已保存，请手动重启 Gateway 使配置生效。');
+              setTimeout(() => setMsg(''), 8000);
+            });
+          }}
+        />
       )}
     </div>
   );

@@ -5,6 +5,7 @@ import {
   Wifi, Users, Cpu, Clock, RefreshCw,
   ChevronDown, ChevronRight, ArrowDown, Activity,
   MemoryStick, Radio, TrendingUp, AlertTriangle, Download, Brain, Loader2,
+  ExternalLink, Terminal, Copy, X, CheckCircle, AlertCircle,
 } from 'lucide-react';
 import type { LogEntry } from '../hooks/useWebSocket';
 import { useI18n } from '../i18n';
@@ -69,8 +70,16 @@ function DashboardPage({ logEntries, refreshLog }: DashboardProps) {
   const [status, setStatus] = useState<any>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [autoScroll, setAutoScroll] = useState(true);
+  const [isLogExpanded, setIsLogExpanded] = useState(false);
   const logRef = useRef<HTMLDivElement>(null);
   const [sessionActivity, setSessionActivity] = useState<SessionActivityItem[]>([]);
+
+  // 系统日志监控状态
+  const [sysLogExpanded, setSysLogExpanded] = useState(false);
+  const [sysLogs, setSysLogs] = useState<{time: string; level: string; source: string; content: string}[]>([]);
+  const [sysLogsLoading, setSysLogsLoading] = useState(false);
+  const [sysLogCopied, setSysLogCopied] = useState(false);
+  const sysLogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     api.getStatus().then(r => { if (r.ok) setStatus(r); });
@@ -100,6 +109,24 @@ function DashboardPage({ logEntries, refreshLog }: DashboardProps) {
   useEffect(() => {
     if (autoScroll && logRef.current) logRef.current.scrollTop = 0;
   }, [sessionActivity.length, logEntries.length, autoScroll]);
+
+  // 加载系统日志
+  const loadSysLogs = async () => {
+    setSysLogsLoading(true);
+    try {
+      const res = await api.getSystemLogs();
+      if (res?.ok && Array.isArray(res.logs)) {
+        setSysLogs(res.logs);
+      }
+    } catch { /* 静默失败 */ }
+    setSysLogsLoading(false);
+  };
+
+  useEffect(() => {
+    if (sysLogExpanded && sysLogs.length === 0) {
+      void loadSysLogs();
+    }
+  }, [sysLogExpanded]);
 
   const nc = status?.napcat || {};
   const wc = status?.wechat || {};
@@ -300,7 +327,195 @@ function DashboardPage({ logEntries, refreshLog }: DashboardProps) {
           <StatCard icon={Users} label={t.dashboard.connectedChannels} value={`${liveChannelCount}`} unit={t.dashboard.channelUnit || undefined}
             sub={connectedChannels.length > 0 ? 'Live status' : t.dashboard.noChannels} color="text-indigo-600" bg="bg-indigo-50 dark:bg-indigo-900/20" modern={modern} />
         )}
+        {/* 版本显示 + 打开控制面板 */}
+        {modern && (
+          <div
+            onClick={() => window.open('http://localhost:18789/?token=WgBLufxkcJt7MMtRXy0UzVqaPjUVxzO_', '_blank')}
+            className="relative overflow-hidden rounded-[26px] p-5 h-[132px] border border-white/65 dark:border-slate-700/55 bg-[linear-gradient(145deg,rgba(255,255,255,0.84),rgba(239,246,255,0.62))] dark:bg-[linear-gradient(145deg,rgba(15,23,42,0.88),rgba(30,64,175,0.12))] backdrop-blur-xl shadow-[0_18px_40px_rgba(15,23,42,0.06)] flex flex-col justify-between hover:shadow-md transition-shadow group cursor-pointer"
+          >
+            <div className="pointer-events-none absolute inset-x-5 top-0 h-px bg-gradient-to-r from-transparent via-white/95 to-transparent dark:via-slate-200/20" />
+            <div className="flex items-start justify-between">
+              <div className="p-2 rounded-xl border border-white/70 dark:border-slate-700/60 bg-violet-50 dark:bg-violet-900/20 text-violet-600 dark:text-violet-300 transition-transform group-hover:scale-105 shadow-sm">
+                <ExternalLink size={18} />
+              </div>
+            </div>
+            <div>
+              <p className="text-[10px] font-medium uppercase tracking-wider mb-0.5 text-slate-400">OpenClaw 版本</p>
+              <div className="flex items-baseline gap-1">
+                <span className="text-[28px] leading-none font-bold text-gray-900 dark:text-white tracking-tight">{oc.version || '未知'}</span>
+              </div>
+            </div>
+          </div>
+        )}
+        {/* 日志监控 */}
+        {modern && (
+          <div
+            onClick={() => setSysLogExpanded(!sysLogExpanded)}
+            className="relative overflow-hidden rounded-[26px] p-5 h-[132px] border border-white/65 dark:border-slate-700/55 bg-[linear-gradient(145deg,rgba(255,255,255,0.84),rgba(239,246,255,0.62))] dark:bg-[linear-gradient(145deg,rgba(15,23,42,0.88),rgba(30,64,175,0.12))] backdrop-blur-xl shadow-[0_18px_40px_rgba(15,23,42,0.06)] flex flex-col justify-between hover:shadow-md transition-shadow group cursor-pointer"
+          >
+            <div className="pointer-events-none absolute inset-x-5 top-0 h-px bg-gradient-to-r from-transparent via-white/95 to-transparent dark:via-slate-200/20" />
+            <div className="flex items-start justify-between">
+              <div className="p-2 rounded-xl border border-white/70 dark:border-slate-700/60 bg-amber-50 dark:bg-amber-900/20 text-amber-600 dark:text-amber-300 transition-transform group-hover:scale-105 shadow-sm">
+                <Terminal size={18} />
+              </div>
+              {sysLogExpanded ? <ChevronRight size={16} className="text-slate-400 rotate-90" /> : <ChevronRight size={16} className="text-slate-400" />}
+            </div>
+            <div>
+              <p className="text-[10px] font-medium uppercase tracking-wider mb-0.5 text-slate-400">日志监控</p>
+              <div className="flex items-baseline gap-1">
+                <span className="text-[28px] leading-none font-bold text-gray-900 dark:text-white tracking-tight">
+                  {sysLogs.filter(l => l.level === 'error' || l.level === 'warn').length}
+                </span>
+                <span className="text-xs text-slate-400">条异常</span>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
+
+      {/* 日志监控弹窗 */}
+      {modern && sysLogExpanded && (
+        <div
+          className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 backdrop-blur-md"
+          onClick={(e) => { if (e.target === e.currentTarget) setSysLogExpanded(false); }}
+        >
+          <div className="w-full max-w-5xl max-h-[90vh] m-4 rounded-[28px] border border-white/60 dark:border-slate-700/55 bg-[linear-gradient(145deg,rgba(255,255,255,0.98),rgba(248,250,252,0.94))] dark:bg-[linear-gradient(145deg,rgba(15,23,42,0.98),rgba(30,41,59,0.94))] backdrop-blur-2xl shadow-[0_25px_50px_rgba(0,0,0,0.35)] flex flex-col overflow-hidden">
+            {/* 弹窗标题栏 */}
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200/60 dark:border-slate-700/50 shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="p-2 rounded-xl bg-amber-50 dark:bg-amber-900/30 text-amber-600 dark:text-amber-300">
+                  <Terminal size={20} />
+                </div>
+                <div>
+                  <h3 className="font-bold text-lg text-gray-900 dark:text-white">ClawPanel + OpenClaw 运行日志</h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">共 {sysLogs.length} 条 · 错误 {sysLogs.filter(l => l.level === 'error').length} / 警告 {sysLogs.filter(l => l.level === 'warn').length} / 正常 {sysLogs.filter(l => l.level === 'info' || l.level === 'debug').length}</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => void loadSysLogs()}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-sm hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
+                  title="刷新日志"
+                >
+                  <RefreshCw size={14} className={sysLogsLoading ? 'animate-spin' : ''} />
+                  刷新
+                </button>
+                <button
+                  onClick={() => setSysLogExpanded(false)}
+                  className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+
+            {/* 日志内容区 - 自适应拉长 */}
+            <div ref={sysLogRef} className="flex-1 overflow-y-auto p-4 space-y-1 min-h-[300px]">
+              {sysLogsLoading && sysLogs.length === 0 ? (
+                <div className="flex flex-col items-center justify-center h-64 gap-3">
+                  <Loader2 size={32} className="animate-spin text-amber-500" />
+                  <p className="text-slate-500">正在加载日志...</p>
+                </div>
+              ) : sysLogs.length === 0 ? (
+                <div className="flex flex-col items-center justify-center h-64 gap-3">
+                  <CheckCircle size={48} className="text-emerald-400" />
+                  <p className="text-lg font-medium text-slate-600 dark:text-slate-300">暂无日志记录</p>
+                  <p className="text-sm text-slate-400">系统运行正常，未检测到异常</p>
+                </div>
+              ) : (
+                sysLogs.map((log, idx) => (
+                  <div
+                    key={idx}
+                    className={`text-xs font-mono px-3 py-2 rounded-lg ${
+                      log.level === 'error'
+                        ? 'bg-red-50 dark:bg-red-900/20 border border-red-200/50 dark:border-red-800/30'
+                        : log.level === 'warn'
+                          ? 'bg-amber-50 dark:bg-amber-900/20 border border-amber-200/50 dark:border-amber-800/30'
+                          : 'bg-slate-50/50 dark:bg-slate-800/30'
+                    } ${log.level === 'error' ? 'text-red-700 dark:text-red-300' : log.level === 'warn' ? 'text-amber-700 dark:text-amber-300' : 'text-slate-600 dark:text-slate-400'}`}
+                  >
+                    <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold mr-2 ${
+                      log.level === 'error' ? 'bg-red-100 dark:bg-red-900/40 text-red-600' :
+                      log.level === 'warn' ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-600' :
+                      'bg-slate-100 dark:bg-slate-700 text-slate-500'
+                    }`}>{log.level.toUpperCase()}</span>
+                    <span className="opacity-60 mr-2">[{log.source}]</span>
+                    <span className="opacity-80 mr-2">{log.time}</span>
+                    {log.content}
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* 底部复制按钮区域 */}
+            <div className="px-4 py-3 border-t border-slate-200/60 dark:border-slate-700/50 bg-slate-50/80 dark:bg-slate-900/50 shrink-0">
+              <div className="flex items-center justify-between gap-4">
+                <div className="text-xs text-slate-500 dark:text-slate-400">
+                  {sysLogs.length > 0 ? (
+                    <span>共 {sysLogs.length} 条日志 · 可直接复制发给 AI 分析</span>
+                  ) : (
+                    <span>暂无日志</span>
+                  )}
+                </div>
+                <button
+                  onClick={() => {
+                    const errorCount = sysLogs.filter(l => l.level === 'error').length;
+                    const warnCount = sysLogs.filter(l => l.level === 'warn').length;
+                    
+                    // 生成中文详细日志报告
+                    const lines = [
+                      '=== ClawPanel + OpenClaw 运行日志 ===',
+                      `生成时间：${new Date().toLocaleString('zh-CN')}`,
+                      `日志总数：${sysLogs.length} 条`,
+                      `　　错误：${errorCount} 条`,
+                      `　　警告：${warnCount} 条`,
+                      `　　正常：${sysLogs.length - errorCount - warnCount} 条`,
+                      '',
+                      '--- 日志详情 ---',
+                      ''
+                    ];
+                    
+                    sysLogs.forEach((log, idx) => {
+                      const levelText = log.level === 'error' ? '❌ 错误' : log.level === 'warn' ? '⚠️ 警告' : 'ℹ️ 正常';
+                      const sourceText = { gateway: '网关', openclaw: 'OpenClaw', clawpanel: 'ClawPanel', guardian: 'Guardian', stability: '稳定性监控' }[log.source] || log.source;
+                      
+                      lines.push(`【${idx + 1}】${levelText} | 来源：${sourceText} | 时间：${log.time}`);
+                      lines.push(`　　${log.content}`);
+                      
+                      // 如果是错误，提供中文解读
+                      if (log.level === 'error' && log.content.includes('startup_failed')) {
+                        if (log.content.includes('Unrecognized keys')) {
+                          const keys = log.content.match(/"([^"]+)"/g)?.slice(0, 6).join(', ') || '';
+                          lines.push(`　　💡 可能原因：配置文件中包含无法识别的字段 ${keys}`);
+                          lines.push(`　　📋 建议：运行 openclaw doctor --fix 或检查 openclaw.json 配置`);
+                        } else if (log.content.includes('hooks.token')) {
+                          lines.push(`　　💡 可能原因：hooks.enabled=true 但缺少 hooks.token 配置`);
+                          lines.push(`　　📋 建议：在 openclaw.json 中添加 hooks.token 或将 hooks.enabled 设为 false`);
+                        }
+                      }
+                      lines.push('');
+                    });
+                    
+                    navigator.clipboard.writeText(lines.join('\n')).then(() => {
+                      setSysLogCopied(true);
+                      setTimeout(() => setSysLogCopied(false), 3000);
+                    });
+                  }}
+                  disabled={sysLogs.length === 0}
+                  className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium transition-all ${
+                    sysLogs.length === 0
+                      ? 'bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
+                      : 'bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white shadow-lg hover:shadow-xl'
+                  }`}
+                >
+                  {sysLogCopied ? <CheckCircle size={16} /> : <Copy size={16} />}
+                  {sysLogCopied ? '已复制！' : '复制日志（AI友好格式）'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {oc.configured && (queuedTasks + runningTasks > 0 || taskIssues > 0 || taskFocusTitle) && (
         <div className={`${modern ? 'rounded-[28px] border border-white/60 dark:border-slate-700/50 bg-[linear-gradient(145deg,rgba(255,255,255,0.84),rgba(248,250,252,0.7))] dark:bg-[linear-gradient(145deg,rgba(15,23,42,0.92),rgba(51,65,85,0.22))] backdrop-blur-xl shadow-[0_22px_48px_rgba(15,23,42,0.06)]' : 'bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700/50'} p-5`}>
@@ -324,37 +539,6 @@ function DashboardPage({ logEntries, refreshLog }: DashboardProps) {
               <div className="mt-1 text-xs text-gray-500 dark:text-gray-400">{taskFocusDetail || '当前有后台任务活动，详细信息见任务账本。'}</div>
             </div>
           )}
-        </div>
-      )}
-
-      {/* Connected channel cards — only show connected */}
-      {connectedChannels.length > 0 && (
-        <div className="shrink-0">
-          <h3 className="text-sm font-semibold text-gray-500 mb-3 px-1">{t.dashboard.connectedChannels}</h3>
-          <div className={`grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4`}>
-            {connectedChannels.map(ch => (
-              <div key={ch.name} className={`${modern ? 'relative overflow-hidden rounded-3xl p-5 border border-white/60 dark:border-slate-700/50 bg-[linear-gradient(145deg,rgba(255,255,255,0.82),rgba(239,246,255,0.66))] dark:bg-[linear-gradient(145deg,rgba(15,23,42,0.86),rgba(15,118,110,0.14))] backdrop-blur-xl shadow-[0_18px_40px_rgba(15,23,42,0.06)]' : 'bg-white dark:bg-gray-800 rounded-xl p-4 shadow-sm border border-gray-100 dark:border-gray-700/50'} hover:shadow-md transition-shadow`}>
-                {modern && <div className="pointer-events-none absolute inset-x-5 top-0 h-px bg-gradient-to-r from-transparent via-white/90 to-transparent dark:via-slate-200/20" />}
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-2">
-                    <div className={`p-1.5 rounded-xl border ${ch.status === t.common.connected ? 'bg-emerald-50/80 border-emerald-100 text-emerald-600 dark:bg-emerald-900/20 dark:border-emerald-800/40' : ch.status === t.common.enabled ? 'bg-blue-50/80 border-blue-100 text-blue-600 dark:bg-blue-900/20 dark:border-blue-800/40' : 'bg-amber-50/80 border-amber-100 text-amber-600 dark:bg-amber-900/20 dark:border-amber-800/40'}`}>
-                      <Wifi size={16} />
-                    </div>
-                    <span className="font-semibold text-sm text-gray-900 dark:text-gray-100 tracking-tight">{ch.name}</span>
-                  </div>
-                  <span className={`text-[10px] px-2.5 py-1 rounded-full font-semibold border ${ch.status === t.common.connected ? 'bg-emerald-50/90 border-emerald-100 text-emerald-600 dark:bg-emerald-900/25 dark:border-emerald-800/40 dark:text-emerald-400' : ch.status === t.common.enabled ? 'bg-blue-50/90 border-blue-100 text-blue-600 dark:bg-blue-900/25 dark:border-blue-800/40 dark:text-blue-400' : 'bg-amber-50/90 border-amber-100 text-amber-600 dark:bg-amber-900/25 dark:border-amber-800/40 dark:text-amber-400'}`}>{ch.status}</span>
-                </div>
-                <div className="grid grid-cols-2 gap-y-2 gap-x-4">
-                  {ch.details.map(d => (
-                    <div key={d.label} className="flex flex-col">
-                      <span className="text-[10px] text-gray-400 font-medium uppercase tracking-wider">{d.label}</span>
-                      <span className="text-xs font-medium text-gray-700 dark:text-gray-300 truncate">{d.value}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
         </div>
       )}
 
@@ -427,6 +611,7 @@ function DashboardPage({ logEntries, refreshLog }: DashboardProps) {
           ))}
         </div>
       </div>
+
     </div>
   );
 }

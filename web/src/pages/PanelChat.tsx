@@ -337,11 +337,22 @@ export default function PanelChat() {
     void loadDetail(selectedId);
   }, [loadDetail, selectedId]);
 
+  // 智能滚动：加载历史消息时滚动到顶部，有新消息时滚动到底部
+  const prevMessageCountRef = useRef(0);
   useEffect(() => {
     const container = messageListRef.current;
     if (!container) return;
+    const currentCount = messages.length;
+    const isNewMessage = currentCount > prevMessageCountRef.current;
+    prevMessageCountRef.current = currentCount;
     requestAnimationFrame(() => {
-      container.scrollTop = container.scrollHeight;
+      if (isNewMessage) {
+        // 新消息：滚动到底部
+        container.scrollTop = container.scrollHeight;
+      } else if (currentCount > 0) {
+        // 加载历史消息：滚动到顶部，显示所有消息
+        container.scrollTop = 0;
+      }
     });
   }, [messages, pendingUserMessage, processing]);
 
@@ -366,15 +377,17 @@ export default function PanelChat() {
 
     let cancelled = false;
     const tick = async () => {
+      const sid = processingSessionId || selectedIdRef.current;
+      if (!sid) return;
       try {
         const [detailRes, listRes] = await Promise.all([
-          api.getPanelChatSessionDetail(sessionId),
+          api.getPanelChatSessionDetail(sid),
           api.getPanelChatSessions(),
         ]);
 
         if (cancelled) return;
 
-        if (detailRes?.ok && selectedIdRef.current === sessionId) {
+        if (detailRes?.ok && selectedIdRef.current === sid) {
           setMessages(Array.isArray(detailRes.messages) ? detailRes.messages : []);
           setParticipants(Array.isArray(detailRes.participants) ? detailRes.participants : []);
         }
@@ -382,8 +395,8 @@ export default function PanelChat() {
         if (listRes?.ok) {
           const next = Array.isArray(listRes.sessions) ? listRes.sessions : [];
           setSessions(next);
-          const updated = next.find((item: PanelChatSession) => item.id === sessionId);
-          if (!updated?.processing && processingSessionId === sessionId) {
+          const updated = next.find((item: PanelChatSession) => item.id === sid);
+          if (!updated?.processing && processingSessionId === sid) {
             setProcessingSessionId('');
             setPendingUserMessage(null);
           }

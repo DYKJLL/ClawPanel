@@ -153,6 +153,8 @@ const _api = {
   cleanupQQChannel: () => post('/openclaw/qq-channel/cleanup'),
   deleteQQChannel: () => post('/openclaw/qq-channel/delete'),
   switchFeishuVariant: (variant: 'official' | 'clawteam') => post('/openclaw/feishu-variant', { variant }),
+  fsOnboardStart: (domain?: string) => post('/openclaw/fs/onboard/start', { domain: domain || 'feishu' }),
+  fsOnboardPoll: (deviceCode: string, domain?: string) => post('/openclaw/fs/onboard/poll', { device_code: deviceCode, domain: domain || 'feishu' }),
   switchQQBotVariant: (variant: 'builtin' | 'community') => post('/openclaw/qqbot-variant', { variant }),
   getOpenClawWeixinStatus: () => get('/openclaw/weixin/status'),
   startOpenClawWeixinQRCode: (data?: { force?: boolean; sessionKey?: string; accountId?: string }) => post('/openclaw/weixin/qrcode', data || {}),
@@ -243,6 +245,8 @@ const _api = {
   restartGateway: () => post('/system/restart-gateway'),
   restartPanel: () => post('/system/restart-panel'),
   getRestartGatewayStatus: () => get('/system/restart-gateway-status'),
+  getSystemLogs: () => get('/system/logs'),
+  uploadLog: (file: File) => uploadFormData('/system/upload-log', Object.assign(new FormData(), { file })),
   getAdminToken: () => get('/system/admin-token'),
   getSudoPassword: () => get('/system/sudo-password'),
   setSudoPassword: (password: string) => put('/system/sudo-password', { password }),
@@ -250,8 +254,8 @@ const _api = {
   toggleSkill: (id: string, enabled: boolean, aliases?: string[]) => put(`/system/skills/${id}/toggle`, { enabled, aliases }),
   // Model health check
   checkModelHealth: (baseUrl: string, apiKey: string, apiType: string, modelId?: string) => post('/system/model-health', { baseUrl, apiKey, apiType, modelId }),
-  // AI Assistant chat
-  aiChat: (messages: { role: string; content: string }[], providerId?: string, modelId?: string) => postLong('/system/ai-chat', { messages, providerId, modelId }, 120000),
+  // List models
+  listModels: (baseUrl: string, apiKey: string, apiType: string) => post('/system/list-models', { baseUrl, apiKey, apiType }),
   // Panel chat
   getPanelChatSessions: () => get('/panel-chat/sessions'),
   createPanelChatSession: (data?: { title?: string; chatType?: 'direct' | 'group'; agentId?: string; agentIds?: string[]; summaryAgentId?: string; sharedContextPaths?: string[]; targetId?: string; targetName?: string }) => post('/panel-chat/sessions', data || {}),

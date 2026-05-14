@@ -6,7 +6,6 @@ import {
   RotateCw, RefreshCw, Power, Puzzle, Bot, Search, Bell, ChevronDown, GitBranch, Network, BriefcaseBusiness, Activity, Brain, TerminalSquare, FileStack, Key, X,
 } from 'lucide-react';
 import { useI18n } from '../i18n';
-import AIAssistant from './AIAssistant';
 import MessageCenter, { TaskInfo } from './MessageCenter';
 import { api } from '../lib/api';
 import { resolveOpenClawRuntime } from '../lib/openclawRuntime';
@@ -826,7 +825,6 @@ function LayoutShell({ onLogout, napcatStatus, wechatStatus, openclawStatus, pro
           </button>
         </div>
       </nav>
-      <AIAssistant />
       <PanelSettingsModal open={panelSettingsOpen} onClose={() => setPanelSettingsOpen(false)} onLogout={onLogout} locale={locale} />
     </div>
   );

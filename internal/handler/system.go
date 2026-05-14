@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/text/encoding/simplifiedchinese"
+	"golang.org/x/text/encoding/unicode"
 	"github.com/zhaoxinyi02/ClawPanel/internal/config"
 	"github.com/zhaoxinyi02/ClawPanel/internal/process"
 	"github.com/zhaoxinyi02/ClawPanel/internal/update"
@@ -186,7 +188,12 @@ func RestartGateway(cfg *config.Config, procMgr *process.Manager) gin.HandlerFun
 
 		if status.ManagedExternally || status.Daemonized {
 			if err := restartGatewayViaCLI(cfg, procMgr); err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "通过 CLI 重启网关失败: " + err.Error()})
+				// CLI 重启失败，强制 kill + restart
+				if forceErr := procMgr.ForceRestart(); forceErr != nil {
+					c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "CLI 重启失败: " + err.Error() + "；强制重启也失败: " + forceErr.Error()})
+					return
+				}
+				c.JSON(http.StatusOK, gin.H{"ok": true, "message": "CLI 重启失败，已强制重启网关"})
 				return
 			}
 			c.JSON(http.StatusOK, gin.H{"ok": true, "message": "已通过 CLI 发起网关重启"})
@@ -832,5 +839,228 @@ func GetUpdateHistory(cfg *config.Config) gin.HandlerFunc {
 			history = []map[string]interface{}{}
 		}
 		c.JSON(http.StatusOK, gin.H{"ok": true, "history": history})
+	}
+}
+
+// GetSystemLogs 获取系统日志（ClawPanel + OpenClaw）
+func GetSystemLogs(cfg *config.Config) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		type logEntry struct {
+			Time    string `json:"time"`
+			Level   string `json:"level"` // error, warn, info, debug
+			Source  string `json:"source"` // clawpanel, openclaw, gateway, guardian, stability
+			Content string `json:"content"`
+		}
+		var entries []logEntry
+		seen := make(map[string]bool)
+
+		readLogFile := func(path string, source string) {
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return
+			}
+			text := string(raw)
+
+			// UTF-16 检测
+			if len(raw) >= 2 {
+				if raw[0] == 0xFF && raw[1] == 0xFE {
+					dec := unicode.UTF16(unicode.LittleEndian, unicode.UseBOM).NewDecoder()
+					if out, err := dec.Bytes(raw); err == nil {
+						text = string(out)
+					}
+				} else if raw[0] == 0xFE && raw[1] == 0xFF {
+					dec := unicode.UTF16(unicode.BigEndian, unicode.UseBOM).NewDecoder()
+					if out, err := dec.Bytes(raw); err == nil {
+						text = string(out)
+					}
+				}
+			}
+
+			// 非 UTF-8 时尝试 GBK（Windows 简体中文常用编码）
+			if strings.ContainsAny(text, "\ufffd") {
+				dec := simplifiedchinese.GBK.NewDecoder()
+				if out, err := dec.Bytes(raw); err == nil {
+					text = string(out)
+				}
+			}
+
+			lines := strings.Split(text, "\n")
+			for i := len(lines) - 1; i >= 0 && len(entries) < 300; i-- {
+				line := strings.TrimSpace(lines[i])
+				if line == "" {
+					continue
+				}
+				level := "info"
+				upper := strings.ToLower(line)
+				if strings.Contains(upper, "error") || strings.Contains(upper, "fail") || strings.Contains(upper, "panic") {
+					level = "error"
+				} else if strings.Contains(upper, "warn") || strings.Contains(upper, "warning") {
+					level = "warn"
+				}
+				timeStr := ""
+				// 使用 rune 索引避免 UTF-8 多字节字符截断问题
+				runes := []rune(line)
+				bracketIdx := -1
+				for i, r := range runes {
+					if r == '[' {
+						bracketIdx = i
+						break
+					}
+				}
+				if bracketIdx >= 0 && bracketIdx < len(runes)-1 {
+					end := bracketIdx + 1
+					for end < len(runes) && runes[end] != ']' {
+						end++
+					}
+					if end > bracketIdx+1 {
+						timeStr = string(runes[bracketIdx+1 : end])
+					}
+				}
+				key := timeStr + "|" + line
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				entries = append(entries, logEntry{
+					Time:    timeStr,
+					Level:   level,
+					Source:  source,
+					Content: line,
+				})
+			}
+		}
+
+		// 读取 OpenClaw 日志目录下的 .log 文件
+		ocLogDir := filepath.Join(cfg.OpenClawDir, "logs")
+		if info, err := os.Stat(ocLogDir); err == nil && info.IsDir() {
+			if files, err := os.ReadDir(ocLogDir); err == nil {
+				for _, f := range files {
+					name := f.Name()
+					// 读取 .log 文件（排除目录）
+					if !f.IsDir() && strings.HasSuffix(name, ".log") {
+						source := "openclaw"
+						if strings.Contains(name, "gateway") {
+							source = "gateway"
+						} else if strings.Contains(name, "guardian") {
+							source = "guardian"
+						}
+						readLogFile(filepath.Join(ocLogDir, name), source)
+					}
+				}
+				// 单独读取 stability 子目录的 JSON 报告（它是目录，不在上面的 .log 循环里）
+				stabilityDir := filepath.Join(ocLogDir, "stability")
+				if sfiles, err := os.ReadDir(stabilityDir); err == nil {
+					for _, sf := range sfiles {
+						if sf.IsDir() || !strings.HasSuffix(sf.Name(), ".json") {
+							continue
+						}
+						sfPath := filepath.Join(stabilityDir, sf.Name())
+						sfData, err := os.ReadFile(sfPath)
+						if err != nil {
+							continue
+						}
+						var doc map[string]interface{}
+						if json.Unmarshal(sfData, &doc) != nil {
+							continue
+						}
+						reason, _ := doc["reason"].(string)
+						at, _ := doc["generatedAt"].(string)
+						var errMsg string
+						if errObj, ok := doc["error"].(map[string]interface{}); ok {
+							if msg, ok := errObj["message"].(string); ok {
+								errMsg = msg
+							}
+						}
+						content := reason
+						if errMsg != "" {
+							content = reason + " → " + errMsg
+						}
+						if strings.Contains(content, "failed") || strings.Contains(content, "error") {
+							content = "【崩溃报告】" + content
+						}
+						key := at + "|" + sf.Name()
+						if seen[key] {
+							continue
+						}
+						seen[key] = true
+						entries = append(entries, logEntry{
+							Time:    at,
+							Level:   "error",
+							Source:  "stability",
+							Content: content,
+						})
+					}
+				}
+			}
+		}
+
+		// 读取 ClawPanel 日志目录
+		// 1. data/logs/*.log
+		cpLogDir := filepath.Join(cfg.DataDir, "logs")
+		if info, err := os.Stat(cpLogDir); err == nil && info.IsDir() {
+			if files, err := os.ReadDir(cpLogDir); err == nil {
+				for _, f := range files {
+					if f.IsDir() || !strings.HasSuffix(f.Name(), ".log") {
+						continue
+					}
+					readLogFile(filepath.Join(cpLogDir, f.Name()), "clawpanel")
+				}
+			}
+		}
+		// 2. data/*.log（直接在 data 目录下的日志文件，如 updater.log）
+		if files, err := os.ReadDir(cfg.DataDir); err == nil {
+			for _, f := range files {
+				if f.IsDir() || !strings.HasSuffix(f.Name(), ".log") {
+					continue
+				}
+				readLogFile(filepath.Join(cfg.DataDir, f.Name()), "clawpanel")
+			}
+		}
+
+		// 按时间倒序，取最新300条
+		sort.Slice(entries, func(i, j int) bool {
+			return entries[i].Time > entries[j].Time
+		})
+		if len(entries) > 300 {
+			entries = entries[:300]
+		}
+
+		c.JSON(http.StatusOK, gin.H{"ok": true, "logs": entries})
+	}
+}
+
+// UploadLog 上传日志文件
+func UploadLog(cfg *config.Config) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		file, err := c.FormFile("file")
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": "未选择文件"})
+			return
+		}
+		// 限制文件大小 50MB
+		if file.Size > 50*1024*1024 {
+			c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": "文件不能超过 50MB"})
+			return
+		}
+		// 保存到 media 目录
+		mediaDir := "C:\\Users\\mumu\\.copaw\\workspaces\\default\\media"
+		if err := os.MkdirAll(mediaDir, 0755); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "无法创建上传目录"})
+			return
+		}
+		ext := filepath.Ext(file.Filename)
+		saveName := fmt.Sprintf("%s_%d%s", strings.TrimSuffix(file.Filename, ext), time.Now().UnixMilli(), ext)
+		savePath := filepath.Join(mediaDir, saveName)
+		if err := c.SaveUploadedFile(file, savePath); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": "保存文件失败: " + err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"ok":       true,
+			"filename":  saveName,
+			"path":      savePath,
+			"size":      file.Size,
+			"message":   "文件已保存，我会自动分析内容",
+		})
 	}
 }

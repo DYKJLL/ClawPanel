@@ -250,6 +250,7 @@ func GetStatus(db *sql.DB, cfg *config.Config, procMgr *process.Manager, napcatM
 				"managedRuntime":  cfg.IsLiteEdition(),
 				"bundledRuntime":  cfg.IsLiteEdition(),
 				"gatewayPort":     gatewayPort,
+				"version":         detectOpenClawVersion(cfg),
 			},
 			"gateway": gin.H{
 				"running": gatewayRunning,

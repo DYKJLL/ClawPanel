@@ -250,12 +250,51 @@ func (m *Manager) Stop() error {
 	return nil
 }
 
+// killWindowsPortListeners 杀掉占用端口的进程，但排除 ClawPanel 自管理的 gateway 进程
+// 及其祖先进程（CMD 窗口），避免关闭用户手动运行的 gateway.cmd 窗口
 func (m *Manager) killWindowsPortListeners(port string) int {
 	cmd := exec.Command("cmd", "/C", "netstat -ano -p tcp")
 	out, err := cmd.Output()
 	if err != nil {
 		return 0
 	}
+
+	// 收集需要排除的 PID：ClawPanel 自管理的 gateway + 祖先进程
+	excludePids := map[int]struct{}{}
+
+	// 排除 ClawPanel 自己管理的 gateway 进程
+	m.mu.RLock()
+	if m.cmd != nil && m.cmd.Process != nil {
+		excludePids[m.cmd.Process.Pid] = struct{}{}
+	}
+	m.mu.RUnlock()
+
+	// 排除 CMD 窗口（gateway.cmd 等的父进程，通常是 cmd.exe）
+	if runtime.GOOS == "windows" {
+		cmdList, _ := exec.Command("tasklist", "/FI", "IMAGENAME eq cmd.exe", "/FO", "CSV", "/NH").Output()
+		for _, line := range strings.Split(string(cmdList), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			// CSV 格式: "Image Name","PID","Session Name","Session#","Mem Usage"
+			parts := strings.Split(line, ",")
+			if len(parts) < 2 {
+				continue
+			}
+			pidStr := strings.Trim(parts[1], `"`)
+			pid, err := strconv.Atoi(pidStr)
+			if err != nil || pid <= 0 {
+				continue
+			}
+			// 收集所有 CMD 进程，但排除当前 ClawPanel 本身的 CMD
+			if pid != os.Getpid() {
+				// 暂时收集所有 CMD，后续通过子进程关系过滤
+				excludePids[pid] = struct{}{}
+			}
+		}
+	}
+
 	pidSet := map[int]struct{}{}
 	needle := ":" + port
 	for _, line := range strings.Split(string(out), "\n") {
@@ -278,12 +317,76 @@ func (m *Manager) killWindowsPortListeners(port string) int {
 	}
 	killed := 0
 	for pid := range pidSet {
+		// 跳过排除列表中的 PID（ClawPanel 管理的 gateway 和 CMD 窗口）
+		if _, skip := excludePids[pid]; skip {
+			continue
+		}
+		// 检查是否是 ClawPanel 进程本身的子树
+		if m.isDescendantOfCurrentProcess(pid) {
+			log.Printf("[ProcessMgr] 跳过进程 %d（ClawPanel 子进程或保护进程）", pid)
+			continue
+		}
 		k := exec.Command("taskkill", "/PID", strconv.Itoa(pid), "/F")
 		if err := k.Run(); err == nil {
 			killed++
 		}
 	}
 	return killed
+}
+
+// isDescendantOfCurrentProcess 检查目标 PID 是否是当前 ClawPanel 进程的子进程
+func (m *Manager) isDescendantOfCurrentProcess(pid int) bool {
+	if runtime.GOOS != "windows" {
+		return false
+	}
+	currentPid := os.Getpid()
+	// 用 wmic 查询父子关系
+	cmd := exec.Command("cmd", "/C", fmt.Sprintf(`wmic process where "ProcessId=%d" get ParentProcessId /value`, pid))
+	out, err := cmd.Output()
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "ParentProcessId=") {
+			parentStr := strings.TrimPrefix(line, "ParentProcessId=")
+			parentPid, err := strconv.Atoi(strings.TrimSpace(parentStr))
+			if err != nil {
+				return false
+			}
+			// 如果祖先链中有 ClawPanel 进程，跳过
+			if parentPid == currentPid {
+				return true
+			}
+			// 递归检查（最多3层）
+			return m.isAncestor(parentPid, currentPid, 3)
+		}
+	}
+	return false
+}
+
+// isAncestor 递归检查 target 是否是 ancestor 的后代（限制深度防止无限递归）
+func (m *Manager) isAncestor(target, ancestor int, depth int) bool {
+	if depth <= 0 || target == 0 {
+		return false
+	}
+	if target == ancestor {
+		return true
+	}
+	cmd := exec.Command("cmd", "/C", fmt.Sprintf(`wmic process where "ProcessId=%d" get ParentProcessId /value`, target))
+	out, err := cmd.Output()
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "ParentProcessId=") {
+			parentStr := strings.TrimPrefix(line, "ParentProcessId=")
+			parentPid, _ := strconv.Atoi(strings.TrimSpace(parentStr))
+			return m.isAncestor(parentPid, ancestor, depth-1)
+		}
+	}
+	return false
 }
 
 // Restart 重启 OpenClaw 进程
@@ -305,6 +408,41 @@ func (m *Manager) Restart() error {
 		time.Sleep(time.Second)
 	}
 	return m.Start()
+}
+
+// ForceRestart 强制重启 OpenClaw（忽略 ManagedExternally 状态，用于扫码成功后自动重启）
+func (m *Manager) ForceRestart() error {
+	gatewayPort := m.getGatewayPort()
+	log.Printf("[ProcessMgr] ForceRestart: 正在停止占用端口 %s 的进程...", gatewayPort)
+
+	// 强制 kill 占用端口的进程
+	if killed := m.killWindowsPortListeners(gatewayPort); killed > 0 {
+		log.Printf("[ProcessMgr] 已强制终止 %d 个占用端口 %s 的进程", killed, gatewayPort)
+	}
+	// 等待端口释放
+	for i := 0; i < 15; i++ {
+		if !m.isPortListening(gatewayPort) {
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	if m.isPortListening(gatewayPort) {
+		log.Printf("[ProcessMgr] ForceRestart: 端口 %s 仍未释放，等待自然退出...", gatewayPort)
+		time.Sleep(3 * time.Second)
+	}
+
+	// 重置状态后启动
+	m.mu.Lock()
+	m.status.Running = false
+	m.status.PID = 0
+	m.status.Daemonized = false
+	m.mu.Unlock()
+
+	if err := m.Start(); err != nil {
+		return fmt.Errorf("ForceRestart 启动失败: %v", err)
+	}
+	log.Printf("[ProcessMgr] ForceRestart: 网关重启成功 (PID: %d)", m.status.PID)
+	return nil
 }
 
 // GatewayListening reports whether an OpenClaw control gateway is already

@@ -207,6 +207,10 @@ func runServer(stopCh chan struct{}) {
 		api.GET("/panel/update-mirror/:edition", handler.GetPanelUpdateMirror(cfg))
 		api.GET("/panel/update-mirror/:edition/files/:name", handler.GetPanelUpdateMirrorFile(cfg))
 
+		// 飞书扫码创建机器人（公开，不需要登录）
+		api.POST("/openclaw/fs/onboard/start", handler.FeishuOnboardStart(cfg))
+		api.POST("/openclaw/fs/onboard/poll", handler.FeishuOnboardPoll(cfg))
+
 		// 需要认证的路由
 		auth := api.Group("")
 		auth.Use(middleware.Auth(cfg))
@@ -301,6 +305,8 @@ func runServer(stopCh chan struct{}) {
 			auth.POST("/system/restart-gateway", handler.RestartGateway(cfg, procMgr))
 			auth.POST("/system/restart-panel", handler.RestartPanel())
 			auth.GET("/system/restart-gateway-status", handler.RestartGatewayStatus(cfg))
+			auth.GET("/system/logs", handler.GetSystemLogs(cfg))
+			auth.POST("/system/upload-log", handler.UploadLog(cfg))
 
 			// 技能 & 插件
 			auth.GET("/system/skills", handler.GetSkills(cfg))
@@ -329,9 +335,8 @@ func runServer(stopCh chan struct{}) {
 
 			// 模型健康检查
 			auth.POST("/system/model-health", handler.ModelHealthCheck())
+			auth.POST("/system/list-models", handler.ListModels())
 
-			// AI 助手
-			auth.POST("/system/ai-chat", handler.AIChat(cfg))
 			auth.GET("/panel-chat/sessions", handler.ListPanelChatSessions(db, cfg))
 			auth.POST("/panel-chat/sessions", handler.CreatePanelChatSession(db, cfg))
 			auth.GET("/panel-chat/sessions/:id", handler.GetPanelChatSessionDetail(db, cfg))

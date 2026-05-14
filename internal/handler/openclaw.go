@@ -1143,239 +1143,35 @@ func normalizeFeishuChannelConfigInPlace(body map[string]interface{}) error {
 	if body == nil {
 		return nil
 	}
-	legacyThreadSession, hasLegacyThreadSession := body["threadSession"]
-	delete(body, "dmScope")
-	delete(body, "botName")
 
-	if raw, exists := body["replyInThread"]; exists {
-		normalized, keep, err := normalizeFeishuSwitchMode(raw, "replyInThread")
-		if err != nil {
-			return err
-		}
-		if keep {
-			body["replyInThread"] = normalized
-		} else {
-			delete(body, "replyInThread")
+	// OpenClaw 只支持 appId, appSecret, enabled 三个字段
+	// 其他字段全部删除，避免 "channels.feishu: invalid config: must NOT have additional properties" 错误
+	allowedFields := map[string]bool{
+		"appId":     true,
+		"appSecret": true,
+		"enabled":   true,
+	}
+	for key := range body {
+		if !allowedFields[key] {
+			delete(body, key)
 		}
 	}
 
-	if raw, exists := body["topicSessionMode"]; exists {
-		normalized, keep, err := normalizeFeishuSwitchMode(raw, "topicSessionMode")
-		if err != nil {
-			return err
-		}
-		if keep {
-			body["topicSessionMode"] = normalized
-		} else {
-			delete(body, "topicSessionMode")
-		}
-	}
-	if _, exists := body["topicSessionMode"]; !exists && hasLegacyThreadSession {
-		normalized, keep, err := normalizeFeishuSwitchMode(legacyThreadSession, "topicSessionMode")
-		if err != nil {
-			return err
-		}
-		if keep {
-			body["topicSessionMode"] = normalized
-		}
-	}
-	delete(body, "threadSession")
-
-	if raw, exists := body["dynamicAgentCreation"]; exists {
-		normalized, keep, err := normalizeFeishuDynamicAgentCreation(raw)
-		if err != nil {
-			return err
-		}
-		if keep {
-			body["dynamicAgentCreation"] = normalized
-		} else {
-			delete(body, "dynamicAgentCreation")
-		}
-	}
-
-	if raw, exists := body["requireMention"]; exists {
-		normalized, keep, err := normalizeFeishuRequireMention(raw)
-		if err != nil {
-			return err
-		}
-		if keep {
-			body["requireMention"] = normalized
-		} else {
-			delete(body, "requireMention")
-		}
-	}
-
-	if raw, exists := body["groupAllowFrom"]; exists {
-		switch v := raw.(type) {
-		case string:
-			parts := strings.FieldsFunc(v, func(r rune) bool {
-				return r == ',' || r == '，'
-			})
-			items := make([]interface{}, 0, len(parts))
-			for _, part := range parts {
-				trimmed := strings.TrimSpace(part)
-				if trimmed != "" {
-					items = append(items, trimmed)
-				}
-			}
-			if len(items) > 0 {
-				body["groupAllowFrom"] = items
-			} else {
-				delete(body, "groupAllowFrom")
-			}
-		case []interface{}:
-			items := make([]interface{}, 0, len(v))
-			for _, item := range v {
-				trimmed := strings.TrimSpace(toString(item))
-				if trimmed != "" {
-					items = append(items, trimmed)
-				}
-			}
-			if len(items) > 0 {
-				body["groupAllowFrom"] = items
-			} else {
-				delete(body, "groupAllowFrom")
-			}
-		}
-	}
-
-	groupPolicy := strings.TrimSpace(toString(body["groupPolicy"]))
-	if groupPolicy != "" {
-		body["groupPolicy"] = groupPolicy
-	} else {
-		delete(body, "groupPolicy")
-	}
-	if groupPolicy != "allowlist" {
-		delete(body, "groupAllowFrom")
-	}
-
-	dmPolicy := strings.TrimSpace(toString(body["dmPolicy"]))
-	if dmPolicy != "" {
-		body["dmPolicy"] = dmPolicy
-	} else {
-		delete(body, "dmPolicy")
-	}
-
-	topAppID := strings.TrimSpace(toString(body["appId"]))
-	if topAppID != "" {
-		body["appId"] = topAppID
+	// 清理空白值
+	if appId := strings.TrimSpace(toString(body["appId"])); appId != "" {
+		body["appId"] = appId
 	} else {
 		delete(body, "appId")
 	}
-	topAppSecret := strings.TrimSpace(toString(body["appSecret"]))
-	if topAppSecret != "" {
-		body["appSecret"] = topAppSecret
+	if appSecret := strings.TrimSpace(toString(body["appSecret"])); appSecret != "" {
+		body["appSecret"] = appSecret
 	} else {
 		delete(body, "appSecret")
 	}
 
-	defaultAccount := strings.TrimSpace(toString(body["defaultAccount"]))
-	rawAccounts, _ := body["accounts"].(map[string]interface{})
-	normalizedAccounts := map[string]interface{}{}
-	accountIDs := make([]string, 0, len(rawAccounts))
-	for rawID, rawEntry := range rawAccounts {
-		accountID := strings.TrimSpace(rawID)
-		if accountID == "" {
-			continue
-		}
-		entry, _ := rawEntry.(map[string]interface{})
-		if entry == nil {
-			entry = map[string]interface{}{}
-		}
-		nextEntry := normalizeFeishuAccountEntry(entry)
-		if len(nextEntry) > 0 || accountID == defaultAccount {
-			normalizedAccounts[accountID] = nextEntry
-			accountIDs = append(accountIDs, accountID)
-		}
-	}
-	sort.Strings(accountIDs)
-	if defaultAccount != "" && !containsString(accountIDs, defaultAccount) && topAppID == "" && topAppSecret == "" {
-		defaultAccount = ""
-	}
-	runnableAccountIDs := filterFeishuRunnableAccountIDs(normalizedAccounts, accountIDs)
-	if defaultAccount == "" {
-		if matched := findFeishuMirroredDefaultAccount(normalizedAccounts, accountIDs, topAppID, topAppSecret); matched != "" {
-			defaultAccount = matched
-		} else if matched := findFeishuEnabledDefaultAccount(normalizedAccounts, runnableAccountIDs); matched != "" {
-			defaultAccount = matched
-		} else if containsString(runnableAccountIDs, "default") {
-			defaultAccount = "default"
-		} else if len(accountIDs) == 0 && (topAppID != "" || topAppSecret != "") {
-			defaultAccount = "default"
-		} else if len(runnableAccountIDs) > 0 {
-			defaultAccount = runnableAccountIDs[0]
-		} else if len(accountIDs) > 0 {
-			defaultAccount = accountIDs[0]
-		}
-	}
-	if defaultAccount != "" && len(runnableAccountIDs) > 0 {
-		entry, _ := normalizedAccounts[defaultAccount].(map[string]interface{})
-		if !hasFeishuRunnableCredentials(entry) {
-			if matched := findFeishuMirroredDefaultAccount(normalizedAccounts, runnableAccountIDs, topAppID, topAppSecret); matched != "" {
-				defaultAccount = matched
-			} else if matched := findFeishuEnabledDefaultAccount(normalizedAccounts, runnableAccountIDs); matched != "" {
-				defaultAccount = matched
-			} else if containsString(runnableAccountIDs, "default") {
-				defaultAccount = "default"
-			} else {
-				defaultAccount = runnableAccountIDs[0]
-			}
-		}
-	}
-	if defaultAccount != "" {
-		entry, _ := normalizedAccounts[defaultAccount].(map[string]interface{})
-		if entry == nil {
-			entry = map[string]interface{}{}
-		}
-		if _, ok := entry["appId"]; !ok && topAppID != "" {
-			entry["appId"] = topAppID
-		}
-		if _, ok := entry["appSecret"]; !ok && topAppSecret != "" {
-			entry["appSecret"] = topAppSecret
-		}
-		entry["enabled"] = true
-		normalizedAccounts[defaultAccount] = entry
-		if appID := strings.TrimSpace(toString(entry["appId"])); appID != "" {
-			body["appId"] = appID
-		} else {
-			delete(body, "appId")
-		}
-		if appSecret := strings.TrimSpace(toString(entry["appSecret"])); appSecret != "" {
-			body["appSecret"] = appSecret
-		} else {
-			delete(body, "appSecret")
-		}
-		body["defaultAccount"] = defaultAccount
-	} else {
-		delete(body, "defaultAccount")
-	}
-	if len(normalizedAccounts) > 0 {
-		body["accounts"] = normalizedAccounts
-	} else {
-		delete(body, "accounts")
-	}
-
-	hasTopLevelCreds := strings.TrimSpace(toString(body["appId"])) != "" && strings.TrimSpace(toString(body["appSecret"])) != ""
-	hasRunnableAccount := false
-	for _, rawEntry := range normalizedAccounts {
-		entry, _ := rawEntry.(map[string]interface{})
-		if hasFeishuRunnableCredentials(entry) {
-			hasRunnableAccount = true
-			break
-		}
-	}
-	if dmPolicy == "" && (hasTopLevelCreds || hasRunnableAccount) {
-		body["dmPolicy"] = "open"
-	}
-	if strings.EqualFold(strings.TrimSpace(toString(body["dmPolicy"])), "open") {
-		body["allowFrom"] = ensureWildcardAllowList(body["allowFrom"])
-	}
-	if groupPolicy == "" && (hasTopLevelCreds || hasRunnableAccount) {
-		body["groupPolicy"] = "open"
-	}
-
 	return nil
 }
+
 
 func normalizeFeishuChannelConfig(body map[string]interface{}) map[string]interface{} {
 	if body == nil {

@@ -6,7 +6,8 @@ import {
   Brain, MessageSquare, Globe, Terminal, Webhook,
   Users, Eye, EyeOff, Key, Plus, Trash2,
   Monitor, HardDrive, FileText, Archive, RotateCcw,
-  CheckCircle, AlertTriangle, Package, Box, Shield, Command, Search
+  CheckCircle, AlertTriangle, Package, Box, Shield, Command, Search,
+  ExternalLink, Download
 } from 'lucide-react';
 import InfoTooltip from '../components/InfoTooltip';
 import { useI18n } from '../i18n';
@@ -371,6 +372,7 @@ export default function SystemConfig() {
   const [workspacePathLoading, setWorkspacePathLoading] = useState(false);
   const [workspacePathSaving, setWorkspacePathSaving] = useState(false);
   const [providerIdDrafts, setProviderIdDrafts] = useState<Record<string, string>>({});
+  const [fetchingModels, setFetchingModels] = useState<Record<string, boolean>>({});
 
   const providers = config?.models?.providers || {};
   const providerIds = Object.keys(providers);
@@ -1179,6 +1181,46 @@ export default function SystemConfig() {
                     </div>
                   </div>
                   <ProviderHealthCheck pid={pid} prov={prov} />
+
+                  {/* 获取模型按钮 */}
+                  <div className="flex items-center justify-between border-t border-gray-100 dark:border-gray-800 pt-3">
+                    <p className="text-xs text-gray-400">填入 API Key 后可自动拉取可用模型列表</p>
+                    <button
+                      onClick={async () => {
+                        if (!prov.baseUrl || !prov.apiKey) {
+                          alert('请先填入 Base URL 和 API Key');
+                          return;
+                        }
+                        setFetchingModels(prev => ({ ...prev, [pid]: true }));
+                        try {
+                          const res = await api.listModels(prov.baseUrl, prov.apiKey, prov.api || 'openai-completions');
+                          if (res.ok && res.models && res.models.length > 0) {
+                            updateConfig((clone: any) => {
+                              clone.models.providers[pid].models = res.models.map((m: any) => ({
+                                id: m.id,
+                                name: m.name || m.id,
+                                enabled: true,
+                              }));
+                            });
+                          } else {
+                            alert((res.error || '未获取到模型列表'));
+                          }
+                        } catch (e: any) {
+                          alert('获取模型失败: ' + (e?.message || String(e)));
+                        } finally {
+                          setFetchingModels(prev => ({ ...prev, [pid]: false }));
+                        }
+                      }}
+                      disabled={fetchingModels[pid]}
+                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-900/50 border border-blue-200 dark:border-blue-800/40 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {fetchingModels[pid] ? (
+                        <><RefreshCw size={12} className="animate-spin" /> 拉取中...</>
+                      ) : (
+                        <><Download size={12} /> 获取模型</>
+                      )}
+                    </button>
+                  </div>
 
                   <div className="border-t border-gray-100 dark:border-gray-800 pt-4">
                     <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-3">模型列表</label>
@@ -1989,6 +2031,29 @@ export default function SystemConfig() {
             </div>
 
             <UpdateSection versionInfo={versionInfo} updating={updating} setUpdating={setUpdating} updateStatus={updateStatus} setUpdateStatus={setUpdateStatus} updateLog={updateLog} setUpdateLog={setUpdateLog} checking={checking} setChecking={setChecking} setVersionInfo={setVersionInfo} setMsg={setMsg} loadVersion={loadVersion} />
+
+            {/* 打开 OpenClaw 控制面板 */}
+            <div className={`${modern ? 'rounded-2xl p-4 border border-violet-100/70 dark:border-violet-800/30 bg-[linear-gradient(145deg,rgba(139,92,246,0.06),rgba(239,246,255,0.44))] dark:bg-[linear-gradient(145deg,rgba(12,24,42,0.82),rgba(139,92,246,0.08))] backdrop-blur-xl' : 'bg-violet-50 dark:bg-violet-900/20 rounded-xl p-4 border border-violet-100 dark:border-violet-800'}`}>
+              <div className="flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div className="p-2 rounded-xl bg-violet-100 dark:bg-violet-900/40 border border-violet-200 dark:border-violet-800/50">
+                    <ExternalLink size={18} className="text-violet-600 dark:text-violet-300" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold text-gray-900 dark:text-white">OpenClaw 网关控制面板</p>
+                    <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">管理通道、技能、Agents 与运行时配置</p>
+                  </div>
+                </div>
+                <a
+                  href="http://localhost:18789"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`${modern ? 'page-modern-accent px-4 py-2 text-xs font-medium shrink-0 flex items-center gap-1.5' : 'flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg bg-violet-600 text-white hover:bg-violet-700 shadow-sm transition-all'}`}
+                >
+                  <ExternalLink size={13} /> 打开控制面板
+                </a>
+              </div>
+            </div>
           </div>
 
           {/* ClawPanel 面板自检更新 */}
